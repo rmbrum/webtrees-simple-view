@@ -58,6 +58,10 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
     private const string ROUTE_HOME   = 'simple-view-home';
     private const string ROUTE_PERSON = 'simple-view-person';
+    private const string ROUTE_TREE   = 'simple-view-tree';
+
+    // Ancestors shown on the tree page: 1 = parents, 2 = grandparents, 3 = great-grandparents.
+    private const int TREE_GENERATIONS = 3;
 
     // Facts that are shown elsewhere on the page or mean nothing to a casual reader.
     private const array HIDDEN_FACTS = [
@@ -84,7 +88,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
     public function customModuleVersion(): string
     {
-        return '0.1.0';
+        return '0.2.0';
     }
 
     public function customModuleSupportUrl(): string
@@ -105,6 +109,9 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             ->extras(['middleware' => [AuthNotRobot::class, AuthMember::class]]);
 
         $map->get(self::ROUTE_PERSON, '/tree/{tree}/simple/{xref}', $this)
+            ->extras(['middleware' => [AuthNotRobot::class, AuthMember::class]]);
+
+        $map->get(self::ROUTE_TREE, '/tree/{tree}/simple-tree/{xref}', $this)
             ->extras(['middleware' => [AuthNotRobot::class, AuthMember::class]]);
     }
 
@@ -129,12 +136,15 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
         Auth::checkComponentAccess($this, ModuleMenuInterface::class, $tree, $user);
 
-        if (Validator::attributes($request)->route()->name === self::ROUTE_PERSON) {
+        $route = Validator::attributes($request)->route()->name;
+
+        if ($route === self::ROUTE_PERSON || $route === self::ROUTE_TREE) {
             $xref       = Validator::attributes($request)->isXref()->string('xref');
             $individual = Registry::individualFactory()->make($xref, $tree);
             $individual = Auth::checkIndividualAccess($individual, false, true);
+            $content    = $route === self::ROUTE_TREE ? $this->treePage($individual) : $this->personPage($individual);
 
-            return $this->page($tree, strip_tags($individual->fullName()), $this->personPage($individual), $individual->url());
+            return $this->page($tree, strip_tags($individual->fullName()), $content, $individual->url());
         }
 
         $query = trim(Validator::queryParams($request)->string('q', ''));
@@ -171,6 +181,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         }
 
         $html .= '<h2>' . I18N::translate('Start here') . '</h2><div class="cards">' . $this->card($start, '') . '</div>';
+        $html .= '<p class="actions">' . $this->treeButton($start) . '</p>';
         $html .= '<p class="hint">' . I18N::translate('Tap a name to see that person, their family and their documents.') . '</p>';
 
         return $html;
@@ -181,6 +192,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         $html  = '<div class="person-head">' . $this->avatar($individual) . '<div>';
         $html .= '<h1>' . $individual->fullName() . '</h1>';
         $html .= '<p class="lifespan">' . strip_tags($individual->lifespan()) . '</p></div></div>';
+        $html .= '<p class="actions">' . $this->treeButton($individual) . '</p>';
 
         $html .= $this->eventsSection($individual);
         $html .= $this->parentsSection($individual);
@@ -188,6 +200,116 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         $html .= $this->documentsSection($individual);
 
         return $html;
+    }
+
+    /**
+     * A pedigree: the person on the left, their ancestors to the right (like a landscape tree),
+     * and their spouses and children below. Tapping a box moves that person to the centre.
+     * Slots use Ahnentafel numbers: 1 = the person, 2n = father of n, 2n + 1 = mother of n.
+     */
+    private function treePage(Individual $individual): string
+    {
+        $last  = 2 ** (self::TREE_GENERATIONS + 1);
+        $slots = [1 => $individual];
+
+        for ($n = 1; $n < $last / 2; $n++) {
+            $family = ($slots[$n] ?? null)?->childFamilies()->first();
+            $slots[2 * $n]     = $family instanceof Family ? $family->husband() : null;
+            $slots[2 * $n + 1] = $family instanceof Family ? $family->wife() : null;
+        }
+
+        $rows = 2 ** self::TREE_GENERATIONS;
+        $html = '';
+
+        for ($n = 1; $n < $last; $n++) {
+            $person = $slots[$n] ?? null;
+            $child  = $slots[intdiv($n, 2)] ?? null;
+
+            // Leave a gap where neither the person nor the child below them is known.
+            if ($person === null && ($n === 1 || $child === null)) {
+                continue;
+            }
+
+            $generation = strlen(decbin($n)) - 1;
+            $span       = intdiv($rows, 2 ** $generation);
+            $row        = ($n - 2 ** $generation) * $span + 1;
+            $classes    = 'slot g' . $generation . ($n === 1 ? '' : ($n % 2 === 0 ? ' upper' : ' lower'));
+            $has_more   = $person instanceof Individual && $person->childFamilies()->isNotEmpty();
+
+            if ($has_more && $generation < self::TREE_GENERATIONS) {
+                $classes .= ' has-parents';
+            }
+
+            $html .= '<div class="' . $classes . '" style="grid-column:' . ($generation + 1) . ';grid-row:' . $row . ' / span ' . $span . '">'
+                . $this->treeBox($person, $n, $has_more) . '</div>';
+        }
+
+        $page  = '<h1 class="tree-title">' . I18N::translate('Family tree of %s', $individual->fullName()) . '</h1>';
+        $page .= '<p class="hint">' . I18N::translate('Tap a person to place them at the start of the tree.') . '</p>';
+        $page .= '<p class="actions"><a class="button primary" href="' . e(route(self::ROUTE_PERSON, ['tree' => $individual->tree()->name(), 'xref' => $individual->xref()])) . '">'
+            . I18N::translate('See details and documents') . '</a></p>';
+        $page .= '<div class="pedigree" style="grid-template-rows:repeat(' . $rows . ',auto)">' . $html . '</div>';
+
+        $below = '';
+        foreach ($individual->spouseFamilies() as $family) {
+            $spouse = $family->spouse($individual);
+            if ($spouse instanceof Individual) {
+                $below .= $this->card($spouse, $this->spouseLabel($spouse), self::ROUTE_TREE);
+            }
+            foreach ($family->children() as $child) {
+                $below .= $this->card($child, $this->childLabel($child), self::ROUTE_TREE);
+            }
+        }
+
+        if ($below !== '') {
+            $page .= '<section><h2>' . I18N::translate('Spouses and children') . '</h2><div class="cards">' . $below . '</div></section>';
+        }
+
+        return $page;
+    }
+
+    private function treeBox(Individual|null $person, int $slot, bool $has_more): string
+    {
+        if ($person === null) {
+            return '<div class="box empty"><span class="relation">' . e($this->ancestorLabel($slot, $slot % 2 === 0 ? 'M' : 'F')) . '</span>'
+                . '<span class="name">' . I18N::translate('Not recorded') . '</span></div>';
+        }
+
+        $label = $slot === 1 ? '' : '<span class="relation">' . e($this->ancestorLabel($slot, $person->sex())) . '</span>';
+        $more  = $has_more ? '<span class="more" aria-hidden="true">›</span>' : '';
+        $body  = $label . '<span class="name">' . $person->fullName() . '</span><span class="dates">' . strip_tags($person->lifespan()) . '</span>' . $more;
+        $class = 'box sex-' . strtolower($person->sex()) . ($slot === 1 ? ' root' : '');
+
+        if (!$person->canShow()) {
+            return '<div class="' . $class . '">' . $body . '</div>';
+        }
+
+        // The person at the start of the tree opens their details; everyone else moves to the start.
+        $route = $slot === 1 ? self::ROUTE_PERSON : self::ROUTE_TREE;
+        $url   = route($route, ['tree' => $person->tree()->name(), 'xref' => $person->xref()]);
+
+        return '<a class="' . $class . '" href="' . e($url) . '">' . $body . '</a>';
+    }
+
+    private function ancestorLabel(int $slot, string $sex): string
+    {
+        $generation = strlen(decbin($slot)) - 1;
+        $male       = $sex === 'M';
+        $female     = $sex === 'F';
+
+        return match ($generation) {
+            0       => '',
+            1       => $male ? I18N::translate('Father') : ($female ? I18N::translate('Mother') : I18N::translate('Parent')),
+            2       => $male ? I18N::translate('Grandfather') : ($female ? I18N::translate('Grandmother') : I18N::translate('Grandparent')),
+            default => $male ? I18N::translate('Great-grandfather') : ($female ? I18N::translate('Great-grandmother') : I18N::translate('Great-grandparent')),
+        };
+    }
+
+    private function treeButton(Individual $individual): string
+    {
+        $url = route(self::ROUTE_TREE, ['tree' => $individual->tree()->name(), 'xref' => $individual->xref()]);
+
+        return '<a class="button primary" href="' . e($url) . '">' . I18N::translate('See in the family tree') . '</a>';
     }
 
     private function eventsSection(Individual $individual): string
@@ -426,7 +548,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         return end($parts);
     }
 
-    private function card(Individual $individual, string $label): string
+    private function card(Individual $individual, string $label, string $route = self::ROUTE_PERSON): string
     {
         $html  = $label === '' ? '' : '<span class="relation">' . e($label) . '</span>';
         $html .= '<span class="name">' . $individual->fullName() . '</span>';
@@ -437,7 +559,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             return '<div class="card">' . $body . '</div>';
         }
 
-        $url = route(self::ROUTE_PERSON, ['tree' => $individual->tree()->name(), 'xref' => $individual->xref()]);
+        $url = route($route, ['tree' => $individual->tree()->name(), 'xref' => $individual->xref()]);
 
         return '<a class="card" href="' . e($url) . '">' . $body . '</a>';
     }
@@ -591,6 +713,18 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             'Tap the image to zoom in or out.' => 'Toque na imagem para aproximar ou afastar.',
             'Close'                      => 'Fechar',
             'Yes'                        => 'Sim',
+            'Family tree of %s'          => 'Árvore de %s',
+            'Tap a person to place them at the start of the tree.'
+                                         => 'Toque em uma pessoa para colocá-la no começo da árvore.',
+            'See details and documents'  => 'Ver detalhes e documentos',
+            'See in the family tree'     => 'Ver na árvore',
+            'Not recorded'               => 'Não registrado',
+            'Grandfather'                => 'Avô',
+            'Grandmother'                => 'Avó',
+            'Grandparent'                => 'Avô ou avó',
+            'Great-grandfather'          => 'Bisavô',
+            'Great-grandmother'          => 'Bisavó',
+            'Great-grandparent'          => 'Bisavô ou bisavó',
         ];
     }
 }

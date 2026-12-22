@@ -97,6 +97,59 @@ a.card:hover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent) 
 .person-head .avatar { width: 5rem; height: 5rem; font-size: 1.7rem; }
 .lifespan { margin: 0; font-size: 1.2em; color: var(--muted); }
 
+/* Buttons inside the page */
+.actions { margin: 0.9rem 0; display: flex; gap: 0.75rem; flex-wrap: wrap; }
+main .button { border-color: var(--accent); }
+.button.primary { background: var(--accent); color: var(--accent-text); }
+.button.primary:hover { background: #163a5c; }
+
+/* Family tree (pedigree): the person on the left, ancestors to the right. */
+.tree-title { font-size: 1.8rem; }
+.pedigree { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 1rem 0 0.5rem; font-size: 0.95em; }
+.slot { position: relative; display: flex; align-items: center; padding: 0.35rem 1.1rem; }
+.slot.g0 { padding-left: 0; }
+.slot:not(.g0)::before { content: ""; position: absolute; left: 0; width: 1.1rem; top: 50%; border-top: 2px solid var(--line); }
+.slot.upper::after { content: ""; position: absolute; left: 0; top: 50%; bottom: 0; border-left: 2px solid var(--line); }
+.slot.lower::after { content: ""; position: absolute; left: 0; top: 0; bottom: 50%; border-left: 2px solid var(--line); }
+.slot.has-parents .box::after {
+    content: ""; position: absolute; right: calc(-1.1rem - 2px); width: 1.1rem; top: 50%; border-top: 2px solid var(--line);
+}
+
+.box {
+    position: relative; display: flex; flex-direction: column; justify-content: center;
+    width: 100%; min-height: 4.6rem; padding: 0.5rem 1.6rem 0.5rem 0.8rem;
+    border: 2px solid var(--line); border-left-width: 0.55rem; border-radius: 0.6rem;
+    background: var(--card); color: var(--text); text-decoration: none; overflow-wrap: anywhere;
+}
+.box.sex-m { border-left-color: #5b8fc9; }
+.box.sex-f { border-left-color: #d77f9b; }
+.box.root { border-width: 3px; border-left-width: 0.7rem; font-size: 1.08em; }
+a.box:hover { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.box.empty { border-style: dashed; border-left-width: 2px; background: transparent; color: var(--muted); }
+.box .relation { font-size: 0.78em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--accent); }
+.box .name { font-weight: 600; line-height: 1.25; }
+.box .dates { color: var(--muted); font-size: 0.85em; }
+.box .more { display: none; position: absolute; right: 0.45rem; top: 50%; transform: translateY(-50%); font-size: 1.7em; font-weight: 700; color: var(--accent); }
+.slot.g3 .box { font-size: 0.88em; }
+.slot.g3 .more { display: block; }
+
+/* Narrower screens: fewer generations; an arrow marks people whose parents are not shown. */
+@media (max-width: 62rem) {
+    .pedigree { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .slot.g3 { display: none; }
+    .slot.g2 .more { display: block; }
+    .slot.g2.has-parents .box::after { display: none; }
+}
+@media (max-width: 40rem) {
+    .pedigree { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .slot.g2 { display: none; }
+    .slot.g1 .more { display: block; }
+    .slot.g1.has-parents .box::after { display: none; }
+    .slot { padding: 0.3rem 0.7rem; }
+    .slot:not(.g0)::before { width: 0.7rem; }
+    .slot.has-parents .box::after { right: calc(-0.7rem - 2px); width: 0.7rem; }
+}
+
 /* Phones: keep the four buttons on one line when possible, and give the name more room. */
 @media (max-width: 30rem) {
     .top { padding: 0.5rem 0.6rem; gap: 0.5rem; }
