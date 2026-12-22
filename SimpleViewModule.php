@@ -21,6 +21,7 @@ namespace SimpleView;
 use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Fact;
 use Fisharebest\Webtrees\Family;
+use Fisharebest\Webtrees\Http\Exceptions\HttpNotFoundException;
 use Fisharebest\Webtrees\Http\Middleware\AuthMember;
 use Fisharebest\Webtrees\Http\Middleware\AuthNotRobot;
 use Fisharebest\Webtrees\Http\RequestHandlers\Logout;
@@ -39,6 +40,7 @@ use Fisharebest\Webtrees\Services\SearchService;
 use Fisharebest\Webtrees\Session;
 use Fisharebest\Webtrees\Tree;
 use Fisharebest\Webtrees\Validator;
+use League\Flysystem\FilesystemException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -60,6 +62,11 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
     private const string ROUTE_HOME   = 'simple-view-home';
     private const string ROUTE_PERSON = 'simple-view-person';
     private const string ROUTE_TREE   = 'simple-view-tree';
+
+    private const string ROUTE_PREVIEW = 'simple-view-preview';
+
+    // Pictures of the first page of PDF files, made outside webtrees: <media folder>/previas/<file>.jpg
+    private const string PREVIEW_FOLDER = 'previas/';
 
     // Ancestors shown on the tree page: 1 = parents, 2 = grandparents, 3 = great-grandparents.
     private const int TREE_GENERATIONS = 3;
@@ -89,7 +96,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
     public function customModuleVersion(): string
     {
-        return '0.4.0';
+        return '0.5.0';
     }
 
     public function customModuleSupportUrl(): string
@@ -113,6 +120,9 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             ->extras(['middleware' => [AuthNotRobot::class, AuthMember::class]]);
 
         $map->get(self::ROUTE_TREE, '/tree/{tree}/simple-tree/{xref}', $this)
+            ->extras(['middleware' => [AuthNotRobot::class, AuthMember::class]]);
+
+        $map->get(self::ROUTE_PREVIEW, '/tree/{tree}/simple-preview/{xref}/{fact_id}', $this)
             ->extras(['middleware' => [AuthNotRobot::class, AuthMember::class]]);
     }
 
@@ -138,6 +148,10 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         Auth::checkComponentAccess($this, ModuleMenuInterface::class, $tree, $user);
 
         $route = Validator::attributes($request)->route()->name;
+
+        if ($route === self::ROUTE_PREVIEW) {
+            return $this->previewResponse($tree, Validator::attributes($request)->isXref()->string('xref'), Validator::attributes($request)->string('fact_id'));
+        }
 
         if ($route === self::ROUTE_PERSON || $route === self::ROUTE_TREE) {
             $xref       = Validator::attributes($request)->isXref()->string('xref');
@@ -483,7 +497,11 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             }
 
             $full   = $file->downloadUrl('inline');
-            if ($is_pdf) {
+            $preview = $is_pdf ? $this->previewUrl($file) : '';
+            if ($preview !== '') {
+                $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
+                $items .= '<img src="' . e($preview) . '" alt="' . e($title) . '" loading="lazy"><span class="pdf-badge">PDF</span>';
+            } elseif ($is_pdf) {
                 $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
                 $items .= '<span class="pdf-card"><span class="pdf-label">PDF</span><span>' . I18N::translate('Open the document') . '</span></span>';
             } else {
@@ -710,6 +728,53 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         $url = route($route, ['tree' => $individual->tree()->name(), 'xref' => $individual->xref()]);
 
         return '<a class="card" href="' . e($url) . '">' . $body . '</a>';
+    }
+
+    /**
+     * The picture of a PDF's first page, if one was made (see scripts/previas_pdf.ps1 in the README).
+     */
+    private function previewUrl(MediaFile $file): string
+    {
+        try {
+            $filesystem = $file->media()->tree()->mediaFilesystem();
+            $path       = self::PREVIEW_FOLDER . $file->filename() . '.jpg';
+            if (!$filesystem->fileExists($path)) {
+                return '';
+            }
+            $version = (string) $filesystem->lastModified($path);
+        } catch (FilesystemException) {
+            return '';
+        }
+
+        return route(self::ROUTE_PREVIEW, [
+            'tree'    => $file->media()->tree()->name(),
+            'xref'    => $file->media()->xref(),
+            'fact_id' => $file->factId(),
+            'v'       => $version,
+        ]);
+    }
+
+    /**
+     * Send the preview picture, with the same access check as the document itself.
+     */
+    private function previewResponse(Tree $tree, string $xref, string $fact_id): ResponseInterface
+    {
+        $media = Auth::checkMediaAccess(Registry::mediaFactory()->make($xref, $tree));
+        $file  = $media->mediaFiles()->first(static fn (MediaFile $file): bool => $file->factId() === $fact_id);
+        if (!$file instanceof MediaFile || $file->isExternal()) {
+            throw new HttpNotFoundException();
+        }
+
+        try {
+            $picture = $tree->mediaFilesystem()->read(self::PREVIEW_FOLDER . $file->filename() . '.jpg');
+        } catch (FilesystemException) {
+            throw new HttpNotFoundException();
+        }
+
+        return response($picture, 200, [
+            'content-type'  => 'image/jpeg',
+            'cache-control' => 'private, max-age=86400',
+        ]);
     }
 
     /**

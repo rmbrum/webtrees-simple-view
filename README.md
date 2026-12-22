@@ -19,6 +19,11 @@ pensada para quem acha o site completo confuso, como pessoas idosas.
   When the document has a transcription, it is shown beside the image (below it on phones).
   A PDF opens in the browser's own reader inside the viewer, with an "Open in a new tab" button
   for phones that cannot show it there.
+  A PDF's thumbnail is a picture of its first page when there is one at
+  `<media folder>/previas/<file name>.jpg` (for `familia/Doc.pdf`: `previas/familia/Doc.pdf.jpg`);
+  otherwise a "PDF" card. The module does not make these pictures: any tool can (on Windows, the
+  `Windows.Data.Pdf` API renders a page without extra software). They are sent with the same access
+  check as the document.
 - **Transcriptions and index data:** under each document, buttons open
   - the transcription: the citation's `DATA` / `TEXT`;
   - the FamilySearch index: a citation `NOTE` whose first line is `Dados indexados do FamilySearch`

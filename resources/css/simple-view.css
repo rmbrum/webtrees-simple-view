@@ -244,7 +244,9 @@ footer form { margin: 0; }
 a.open-pdf { text-decoration: none; }
 
 /* A PDF document (no picture to show): a card with a big label */
-.doc a.pdf { display: block; text-decoration: none; }
+.doc a.pdf { display: block; text-decoration: none; position: relative; }
+.doc a.pdf img { background: #fff; border: 1px solid #ccc; box-sizing: border-box; object-position: top; }
+.pdf-badge { position: absolute; right: 0.5rem; bottom: 0.5rem; padding: 0.15rem 0.6rem; border-radius: 0.3rem; background: var(--accent); color: #fff; font-weight: 700; letter-spacing: 0.06em; }
 .pdf-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; height: 16rem; box-sizing: border-box; border: 2px solid var(--line); border-radius: 0.4rem; background: #fff; color: var(--accent); font-size: 1.15rem; font-weight: 600; text-align: center; padding: 1rem; }
 .pdf-label { display: inline-block; padding: 0.3rem 0.9rem; border-radius: 6px; background: var(--accent); color: #fff; font-size: 1.6rem; letter-spacing: 0.08em; }
 
