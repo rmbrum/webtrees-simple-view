@@ -28,6 +28,7 @@ use Fisharebest\Webtrees\Http\RequestHandlers\Logout;
 use Fisharebest\Webtrees\Http\RequestHandlers\TreePage;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
+use Fisharebest\Webtrees\Media;
 use Fisharebest\Webtrees\MediaFile;
 use Fisharebest\Webtrees\Menu;
 use Fisharebest\Webtrees\Module\AbstractModule;
@@ -36,6 +37,7 @@ use Fisharebest\Webtrees\Module\ModuleCustomTrait;
 use Fisharebest\Webtrees\Module\ModuleMenuInterface;
 use Fisharebest\Webtrees\Module\ModuleMenuTrait;
 use Fisharebest\Webtrees\Registry;
+use Fisharebest\Webtrees\Services\LinkedRecordService;
 use Fisharebest\Webtrees\Services\SearchService;
 use Fisharebest\Webtrees\Session;
 use Fisharebest\Webtrees\Tree;
@@ -68,6 +70,9 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
     // Pictures of the first page of PDF files, made outside webtrees: <media folder>/previas/<file>.jpg
     private const string PREVIEW_FOLDER = 'previas/';
 
+    // Media types shown as "Photos and memories", apart from the documents (GEDCOM SOUR/MEDI TYPE values).
+    private const array MEMORY_TYPES = ['photo', 'painting', 'audio', 'video'];
+
     // Ancestors shown on the tree page: 1 = parents, 2 = grandparents, 3 = great-grandparents.
     private const int TREE_GENERATIONS = 3;
 
@@ -96,7 +101,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
     public function customModuleVersion(): string
     {
-        return '0.5.0';
+        return '0.6.0';
     }
 
     public function customModuleSupportUrl(): string
@@ -434,8 +439,9 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
     }
 
     /**
-     * Images linked to the person: inside source citations ("2 OBJE" under a SOUR)
-     * and directly ("1 OBJE"). Each image is shown once, with the citation text as its caption.
+     * Images and PDF files linked to the person: inside source citations ("2 OBJE" under a SOUR)
+     * and directly ("1 OBJE"). Each is shown once, with the citation text as its caption.
+     * Photos (see MEMORY_TYPES) go in a section of their own, before the documents.
      */
     private function documentsSection(Individual $individual): string
     {
@@ -472,7 +478,8 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             }
         }
 
-        $items = '';
+        $items    = '';
+        $memories = '';
         foreach ($documents as $media_xref => $info) {
             $media = Registry::mediaFactory()->make((string) $media_xref, $tree);
             if ($media === null || !$media->canShow()) {
@@ -485,39 +492,63 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             if ($file === null) {
                 continue;
             }
-            $is_pdf = !$file->isImage();
+            $is_pdf    = !$file->isImage();
+            $is_memory = !$is_pdf && in_array(strtolower($file->type()), self::MEMORY_TYPES, true);
 
-            $title   = $info['source'] !== '' ? $info['source'] : $this->plain($media->fullName());
-            $caption = '<strong>' . e(implode(', ', $info['context']) ?: $title) . '</strong>';
-            if ($info['context'] !== [] && $title !== '') {
-                $caption .= '<span>' . e($title) . '</span>';
-            }
-            if ($info['page'] !== '') {
-                $caption .= '<span>' . e($info['page']) . '</span>';
+            if ($is_memory) {
+                // A photo: its own title, not the source it came with.
+                $title   = $this->plain($media->fullName());
+                $caption = '<strong>' . e($title) . '</strong>';
+                if ($info['context'] !== []) {
+                    $caption .= '<span>' . e(implode(', ', $info['context'])) . '</span>';
+                }
+            } else {
+                $title   = $info['source'] !== '' ? $info['source'] : $this->plain($media->fullName());
+                $caption = '<strong>' . e(implode(', ', $info['context']) ?: $title) . '</strong>';
+                if ($info['context'] !== [] && $title !== '') {
+                    $caption .= '<span>' . e($title) . '</span>';
+                }
+                if ($info['page'] !== '') {
+                    $caption .= '<span>' . e($info['page']) . '</span>';
+                }
             }
 
-            $full   = $file->downloadUrl('inline');
+            $figure  = '';
+
+            $full    = $file->downloadUrl('inline');
             $preview = $is_pdf ? $this->previewUrl($file) : '';
             if ($preview !== '') {
-                $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
-                $items .= '<img src="' . e($preview) . '" alt="' . e($title) . '" loading="lazy"><span class="pdf-badge">PDF</span>';
+                $figure .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
+                $figure .= '<img src="' . e($preview) . '" alt="' . e($title) . '" loading="lazy"><span class="pdf-badge">PDF</span>';
             } elseif ($is_pdf) {
-                $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
-                $items .= '<span class="pdf-card"><span class="pdf-label">PDF</span><span>' . I18N::translate('Open the document') . '</span></span>';
+                $figure .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
+                $figure .= '<span class="pdf-card"><span class="pdf-label">PDF</span><span>' . I18N::translate('Open the document') . '</span></span>';
             } else {
-                $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer>';
-                $items .= '<img src="' . e($file->imageUrl(480, 640, 'contain')) . '" alt="' . e($title) . '" loading="lazy">';
+                $figure .= '<figure class="doc' . ($is_memory ? ' memory' : '') . '"><a href="' . e($full) . '" data-viewer>';
+                $figure .= '<img src="' . e($file->imageUrl(480, 640, 'contain')) . '" alt="' . e($title) . '" loading="lazy">';
             }
-            $items .= '</a><figcaption>' . $caption . '</figcaption>' . $this->documentExtras($info['text'], $info['notes']) . '</figure>';
+            $figure .= '</a><figcaption>' . $caption . '</figcaption>' . $this->documentExtras($info['text'], $info['notes']) . '</figure>';
+
+            if ($is_memory) {
+                $memories .= $figure;
+            } else {
+                $items .= $figure;
+            }
         }
 
-        if ($items === '') {
-            return '';
+        $html = '';
+        if ($memories !== '') {
+            $html .= '<section id="memories"><h2>' . I18N::translate('Photos and memories') . '</h2>'
+                . '<p class="hint">' . I18N::translate('Tap a photo to see it full size.') . '</p>'
+                . '<div class="docs">' . $memories . '</div></section>';
+        }
+        if ($items !== '') {
+            $html .= '<section id="documents"><h2>' . I18N::translate('Documents') . '</h2>'
+                . '<p class="hint">' . I18N::translate('Tap a document to see it full size.') . '</p>'
+                . '<div class="docs">' . $items . '</div></section>';
         }
 
-        return '<section id="documents"><h2>' . I18N::translate('Documents') . '</h2>'
-            . '<p class="hint">' . I18N::translate('Tap a document to see it full size.') . '</p>'
-            . '<div class="docs">' . $items . '</div></section>';
+        return $html;
     }
 
     /**
@@ -797,9 +828,16 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             }
         }
 
-        // A portrait linked to the person (level 1 OBJE, as in the standard site), otherwise the initials.
-        $photo = $individual->findHighlightedMediaFile();
-        if ($photo instanceof MediaFile && $photo->media()->canShow()) {
+        // A portrait: the first image linked to the person (level 1 OBJE) and to nobody else, so that a group
+        // photo is not cut down to one face. Otherwise the initials.
+        $links = Registry::container()->get(LinkedRecordService::class);
+        $photo = $individual->facts(['OBJE'])
+            ->map(static fn (Fact $fact) => $fact->target())
+            ->filter(static fn ($media): bool => $media instanceof Media && $media->canShow() && $links->linkedIndividuals($media, 'OBJE')->count() === 1)
+            ->map(static fn (Media $media): MediaFile|null => $media->firstImageFile())
+            ->filter()
+            ->first();
+        if ($photo instanceof MediaFile) {
             return '<span class="avatar photo sex-' . e(strtolower($individual->sex())) . '" aria-hidden="true">'
                 . '<img src="' . e($photo->imageUrl(200, 200, 'crop')) . '" alt="" loading="lazy"></span>';
         }
@@ -921,6 +959,8 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             'Children'                   => 'Filhos',
             'Documents'                  => 'Documentos',
             'Open the document'          => 'Abrir o documento',
+            'Photos and memories'        => 'Fotos e lembranças',
+            'Tap a photo to see it full size.' => 'Toque em uma foto para vê-la em tamanho grande.',
             'Open in a new tab'          => 'Abrir em outra aba',
             'Tap a document to see it full size.' => 'Toque em um documento para vê-lo em tamanho grande.',
             'Father'                     => 'Pai',

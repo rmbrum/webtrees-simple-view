@@ -11,7 +11,8 @@ pensada para quem acha o site completo confuso, como pessoas idosas.
 - **Home:** one search box and a "start here" person (the user's own person, or the tree's default person).
 - **Person page:** name and dates, life events, parents, brothers and sisters, spouses and children as big cards,
   and the person's documents (images or PDF files linked to the person or to their source citations) with the citation text.
-  A portrait linked to the person (a level 1 `OBJE` with an image, as the standard site uses) replaces the initials.
+  A portrait (the first image linked to the person with a level 1 `OBJE` and to nobody else) replaces the initials;
+  photos (`TYPE` photo, painting, audio, video) are listed as "Photos and memories", apart from the documents.
 - **Family tree:** the person on the left and their parents, grandparents and great-grandparents to the right,
   joined by lines, with spouses and children below. Tap anyone to move them to the start of the tree;
   an arrow marks people with more ancestors. Phones show two generations, tablets three, computers four.
