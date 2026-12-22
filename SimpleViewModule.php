@@ -88,7 +88,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
     public function customModuleVersion(): string
     {
-        return '0.2.0';
+        return '0.3.0';
     }
 
     public function customModuleSupportUrl(): string
@@ -430,18 +430,29 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         foreach ($individual->facts([], true) as $fact) {
             $context = in_array($this->tag($fact), ['SOUR', 'OBJE'], true) ? '' : strip_tags($fact->label());
 
-            foreach ($this->citations($fact->gedcom()) as [$source_xref, $page, $media_xrefs]) {
-                $source       = $source_xref === '' ? null : Registry::sourceFactory()->make($source_xref, $tree);
+            foreach ($this->citations($fact->gedcom()) as $citation) {
+                $source       = $citation['source'] === '' ? null : Registry::sourceFactory()->make($citation['source'], $tree);
                 $source_title = $source !== null && $source->canShow() ? strip_tags($source->fullName()) : '';
+                $notes        = $this->resolveNotes($citation['notes'], $tree);
 
-                foreach ($media_xrefs as $media_xref) {
-                    $documents[$media_xref] ??= ['context' => [], 'source' => $source_title, 'page' => $page];
-                    if ($context !== '' && !in_array($context, $documents[$media_xref]['context'], true)) {
-                        $documents[$media_xref]['context'][] = $context;
+                foreach ($citation['media'] as $media_xref) {
+                    $documents[$media_xref] ??= ['context' => [], 'source' => $source_title, 'page' => '', 'text' => '', 'notes' => []];
+                    $document = &$documents[$media_xref];
+                    if ($context !== '' && !in_array($context, $document['context'], true)) {
+                        $document['context'][] = $context;
                     }
-                    if ($documents[$media_xref]['page'] === '' && $page !== '') {
-                        $documents[$media_xref]['page'] = $page;
+                    if ($document['page'] === '') {
+                        $document['page'] = $citation['page'];
                     }
+                    if ($document['text'] === '') {
+                        $document['text'] = $citation['text'];
+                    }
+                    foreach ($notes as $note) {
+                        if (!in_array($note, $document['notes'], true)) {
+                            $document['notes'][] = $note;
+                        }
+                    }
+                    unset($document);
                 }
             }
         }
@@ -470,7 +481,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             $full   = $file->downloadUrl('inline');
             $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer>';
             $items .= '<img src="' . e($file->imageUrl(480, 640, 'contain')) . '" alt="' . e($title) . '" loading="lazy">';
-            $items .= '</a><figcaption>' . $caption . '</figcaption></figure>';
+            $items .= '</a><figcaption>' . $caption . '</figcaption>' . $this->documentExtras($info['text'], $info['notes']) . '</figure>';
         }
 
         if ($items === '') {
@@ -483,7 +494,102 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
     }
 
     /**
-     * @return array<array{0:string,1:string,2:array<string>}> source xref, page text, media xrefs
+     * The transcription (citation DATA/TEXT), the FamilySearch index and any other notes,
+     * each in a section that opens on request.
+     *
+     * @param array<string> $notes
+     */
+    private function documentExtras(string $text, array $notes): string
+    {
+        $about   = '';
+        $indexed = '';
+        $other   = '';
+
+        foreach ($notes as $note) {
+            $lines = explode("\n", $note);
+            $first = trim($lines[0]);
+
+            if (preg_match('/^(Dados indexados do FamilySearch|FamilySearch index)\b/iu', $first) === 1) {
+                $indexed .= $this->indexedData(array_slice($lines, 1));
+            } elseif (preg_match('/^(Transcrição|Transcription)\s*:/iu', $first) === 1 && count($lines) === 1) {
+                $about .= '<p class="about">' . e($first) . '</p>';
+            } else {
+                $other .= '<p>' . nl2br(e($note), false) . '</p>';
+            }
+        }
+
+        $html = '';
+        if ($text !== '') {
+            $html .= '<details class="extra"><summary>' . I18N::translate('Read the transcription') . '</summary>'
+                . '<div class="extra-body transcription"><blockquote>' . nl2br(e($text), false) . '</blockquote>' . $about . '</div></details>';
+        }
+        if ($indexed !== '') {
+            $html .= '<details class="extra"><summary>' . I18N::translate('FamilySearch index') . '</summary>'
+                . '<div class="extra-body"><dl class="indexed">' . $indexed . '</dl></div></details>';
+        }
+        if ($other !== '') {
+            $html .= '<details class="extra"><summary>' . I18N::translate('Notes') . '</summary><div class="extra-body">' . $other . '</div></details>';
+        }
+
+        return $html === '' ? '' : '<div class="extras">' . $html . '</div>';
+    }
+
+    /**
+     * Lines such as "Nome: Maria da Silva" become a two-column list; web addresses become links.
+     *
+     * @param array<string> $lines
+     */
+    private function indexedData(array $lines): string
+    {
+        $html = '';
+
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+
+            [$label, $value] = str_contains($line, ': ') ? explode(': ', $line, 2) : ['', $line];
+
+            if (preg_match('~^https?://\S+$~', $value) === 1) {
+                $value_html = '<a href="' . e($value) . '" target="_blank" rel="noopener noreferrer">' . e($value) . '</a>';
+            } else {
+                $value_html = e($value);
+            }
+
+            $html .= '<div><dt>' . e($label) . '</dt><dd>' . $value_html . '</dd></div>';
+        }
+
+        return $html;
+    }
+
+    /**
+     * Inline notes are kept as they are; shared notes ("NOTE @N1@") are read from their record.
+     *
+     * @param array<string> $notes
+     *
+     * @return array<string>
+     */
+    private function resolveNotes(array $notes, Tree $tree): array
+    {
+        $resolved = [];
+
+        foreach ($notes as $note) {
+            if (preg_match('/^@([^@]+)@$/', $note, $match) === 1) {
+                $record = Registry::noteFactory()->make($match[1], $tree);
+                if ($record !== null && $record->canShow()) {
+                    $resolved[] = $record->getNote();
+                }
+            } elseif ($note !== '') {
+                $resolved[] = $note;
+            }
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * @return array<array{source:string,page:string,media:array<string>,text:string,notes:array<string>}>
      */
     private function citations(string $gedcom): array
     {
@@ -493,7 +599,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
         for ($i = 0; $i < $count; $i++) {
             if (preg_match('/^(\d+) OBJE @([^@]+)@$/', $lines[$i], $match) && ($i === 0 || !$this->insideCitation($lines, $i))) {
-                $citations[] = ['', '', [$match[2]]];
+                $citations[] = ['source' => '', 'page' => '', 'media' => [$match[2]], 'text' => '', 'notes' => []];
                 continue;
             }
 
@@ -501,27 +607,60 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
                 continue;
             }
 
-            $level = (int) $match[1];
-            $page  = '';
-            $media = [];
+            $level    = (int) $match[1];
+            $citation = ['source' => $match[2], 'page' => '', 'media' => [], 'text' => '', 'notes' => []];
 
             for ($j = $i + 1; $j < $count && (int) $lines[$j] > $level; $j++) {
                 if (preg_match('/^' . ($level + 1) . ' PAGE (.*)$/', $lines[$j], $m)) {
-                    $page = $m[1];
-                    for ($k = $j + 1; $k < $count && preg_match('/^' . ($level + 2) . ' (CONC|CONT) ?(.*)$/', $lines[$k], $c); $k++) {
-                        $page .= ($c[1] === 'CONT' ? ' ' : '') . $c[2];
-                    }
+                    $citation['page'] = str_replace("\n", ' ', $this->value($lines, $j, $m[1]));
                 } elseif (preg_match('/^' . ($level + 1) . ' OBJE @([^@]+)@$/', $lines[$j], $m)) {
-                    $media[] = $m[1];
+                    $citation['media'][] = $m[1];
+                } elseif (preg_match('/^' . ($level + 2) . ' TEXT ?(.*)$/', $lines[$j], $m) && preg_match('/^' . ($level + 1) . ' DATA/', $this->parentLine($lines, $j)) === 1) {
+                    $citation['text'] = trim($citation['text'] . "\n\n" . $this->value($lines, $j, $m[1]));
+                } elseif (preg_match('/^' . ($level + 1) . ' NOTE ?(.*)$/', $lines[$j], $m)) {
+                    $citation['notes'][] = $this->value($lines, $j, $m[1]);
                 }
             }
 
-            if ($media !== []) {
-                $citations[] = [$match[2], $page, $media];
+            if ($citation['media'] !== []) {
+                $citations[] = $citation;
             }
         }
 
         return $citations;
+    }
+
+    /**
+     * A GEDCOM value with its CONC (join) and CONT (new line) continuation lines.
+     *
+     * @param array<string> $lines
+     */
+    private function value(array $lines, int $index, string $first): string
+    {
+        $level = (int) $lines[$index] + 1;
+        $value = $first;
+
+        for ($k = $index + 1; isset($lines[$k]) && preg_match('/^' . $level . ' (CONC|CONT) ?(.*)$/', $lines[$k], $c) === 1; $k++) {
+            $value .= ($c[1] === 'CONT' ? "\n" : '') . $c[2];
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<string> $lines
+     */
+    private function parentLine(array $lines, int $index): string
+    {
+        $level = (int) $lines[$index];
+
+        for ($i = $index - 1; $i >= 0; $i--) {
+            if ((int) $lines[$i] < $level) {
+                return $lines[$i];
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -654,8 +793,10 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             . '<input type="hidden" name="_csrf" value="' . e(Session::getCsrfToken()) . '">'
             . '<button type="submit" class="link">' . I18N::translate('Sign out') . '</button></form></footer>'
             . '<dialog class="viewer"><div class="viewer-bar"><span>' . I18N::translate('Tap the image to zoom in or out.') . '</span>'
-            . '<button type="button" class="button close">' . I18N::translate('Close') . '</button></div>'
-            . '<div class="viewer-image"><img alt=""></div></dialog>'
+            . '<span class="viewer-buttons"><button type="button" class="button toggle-text" hidden data-show="' . e(I18N::translate('Show the transcription')) . '" data-hide="' . e(I18N::translate('Hide the transcription')) . '"></button>'
+            . '<button type="button" class="button close">' . I18N::translate('Close') . '</button></span></div>'
+            . '<div class="viewer-body"><div class="viewer-image"><img alt=""></div>'
+            . '<aside class="viewer-text" hidden><h2>' . I18N::translate('Transcription') . '</h2><div></div></aside></div></dialog>'
             . '<script src="' . e($this->assetUrl('js/simple-view.js')) . '"></script>'
             . '</body></html>';
 
@@ -713,6 +854,12 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             'Tap the image to zoom in or out.' => 'Toque na imagem para aproximar ou afastar.',
             'Close'                      => 'Fechar',
             'Yes'                        => 'Sim',
+            'Read the transcription'     => 'Ler a transcrição',
+            'FamilySearch index'         => 'Dados indexados do FamilySearch',
+            'Notes'                      => 'Observações',
+            'Transcription'              => 'Transcrição',
+            'Show the transcription'     => 'Mostrar a transcrição',
+            'Hide the transcription'     => 'Esconder a transcrição',
             'Family tree of %s'          => 'Árvore de %s',
             'Tap a person to place them at the start of the tree.'
                                          => 'Toque em uma pessoa para colocá-la no começo da árvore.',

@@ -15,6 +15,29 @@ pensada para quem acha o site completo confuso, como pessoas idosas.
   joined by lines, with spouses and children below. Tap anyone to move them to the start of the tree;
   an arrow marks people with more ancestors. Phones show two generations, tablets three, computers four.
 - **Document viewer:** full screen, tap to zoom in and out, a big "Close" button.
+  When the document has a transcription, it is shown beside the image (below it on phones).
+- **Transcriptions and index data:** under each document, buttons open
+  - the transcription: the citation's `DATA` / `TEXT`;
+  - the FamilySearch index: a citation `NOTE` whose first line is `Dados indexados do FamilySearch`
+    (or `FamilySearch index`), followed by `Field: value` lines;
+  - any other notes.
+
+  A one-line citation `NOTE` starting with `Transcrição:` (or `Transcription:`) is shown as a remark under the text,
+  for example how it was read and how sure the reading is.
+
+  Example:
+
+  ```
+  2 SOUR @S1@
+  3 PAGE Town, births; book A-1; page 10; entry 25
+  3 DATA
+  4 TEXT On the second day of January ...
+  3 NOTE Transcription: automatic reading of the image; high confidence
+  3 NOTE FamilySearch index
+  4 CONT Record: https://www.familysearch.org/ark:/61903/1:1:XXXX-XXX
+  4 CONT Name: ...
+  3 OBJE @M1@
+  ```
 - **Text size:** A− and A+ buttons, remembered by the browser.
 - Links to the full site and a "Sign out" button at the bottom.
 

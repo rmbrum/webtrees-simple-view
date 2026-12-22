@@ -35,6 +35,13 @@
     }
     var frame = viewer.querySelector('.viewer-image');
     var image = frame.querySelector('img');
+    var panel = viewer.querySelector('.viewer-text');
+    var toggle = viewer.querySelector('.toggle-text');
+
+    function showText(visible) {
+        panel.hidden = !visible;
+        toggle.textContent = toggle.getAttribute(visible ? 'data-hide' : 'data-show');
+    }
 
     document.querySelectorAll('a[data-viewer]').forEach(function (link) {
         link.addEventListener('click', function (event) {
@@ -42,9 +49,19 @@
             frame.classList.remove('zoomed');
             image.src = link.href;
             image.alt = link.querySelector('img') ? link.querySelector('img').alt : '';
+
+            // The transcription, if the document has one, is shown beside the image.
+            var figure = link.closest('figure');
+            var text = figure ? figure.querySelector('.transcription') : null;
+            panel.querySelector('div').innerHTML = text ? text.innerHTML : '';
+            toggle.hidden = !text;
+            showText(!!text);
+
             viewer.showModal();
         });
     });
+
+    toggle.addEventListener('click', function () { showText(panel.hidden); });
 
     image.addEventListener('click', function (event) {
         // Measure where the click was before zooming, then centre that point.
