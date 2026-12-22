@@ -27,6 +27,7 @@ use Fisharebest\Webtrees\Http\RequestHandlers\Logout;
 use Fisharebest\Webtrees\Http\RequestHandlers\TreePage;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
+use Fisharebest\Webtrees\MediaFile;
 use Fisharebest\Webtrees\Menu;
 use Fisharebest\Webtrees\Module\AbstractModule;
 use Fisharebest\Webtrees\Module\ModuleCustomInterface;
@@ -88,7 +89,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
 
     public function customModuleVersion(): string
     {
-        return '0.3.0';
+        return '0.4.0';
     }
 
     public function customModuleSupportUrl(): string
@@ -144,7 +145,7 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             $individual = Auth::checkIndividualAccess($individual, false, true);
             $content    = $route === self::ROUTE_TREE ? $this->treePage($individual) : $this->personPage($individual);
 
-            return $this->page($tree, strip_tags($individual->fullName()), $content, $individual->url());
+            return $this->page($tree, $this->plain($individual->fullName()), $content, $individual->url());
         }
 
         $query = trim(Validator::queryParams($request)->string('q', ''));
@@ -428,11 +429,11 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         $documents = [];
 
         foreach ($individual->facts([], true) as $fact) {
-            $context = in_array($this->tag($fact), ['SOUR', 'OBJE'], true) ? '' : strip_tags($fact->label());
+            $context = in_array($this->tag($fact), ['SOUR', 'OBJE'], true) ? '' : $this->plain($fact->label());
 
             foreach ($this->citations($fact->gedcom()) as $citation) {
                 $source       = $citation['source'] === '' ? null : Registry::sourceFactory()->make($citation['source'], $tree);
-                $source_title = $source !== null && $source->canShow() ? strip_tags($source->fullName()) : '';
+                $source_title = $source !== null && $source->canShow() ? $this->plain($source->fullName()) : '';
                 $notes        = $this->resolveNotes($citation['notes'], $tree);
 
                 foreach ($citation['media'] as $media_xref) {
@@ -464,12 +465,15 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
                 continue;
             }
 
-            $file = $media->firstImageFile();
+            // Images first; otherwise a PDF (a certificate kept by the family), shown in the viewer as well.
+            $file = $media->firstImageFile() ?? $media->mediaFiles()
+                ->first(static fn (MediaFile $file): bool => !$file->isExternal() && $file->mimeType() === 'application/pdf');
             if ($file === null) {
                 continue;
             }
+            $is_pdf = !$file->isImage();
 
-            $title   = $info['source'] !== '' ? $info['source'] : strip_tags($media->fullName());
+            $title   = $info['source'] !== '' ? $info['source'] : $this->plain($media->fullName());
             $caption = '<strong>' . e(implode(', ', $info['context']) ?: $title) . '</strong>';
             if ($info['context'] !== [] && $title !== '') {
                 $caption .= '<span>' . e($title) . '</span>';
@@ -479,8 +483,13 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             }
 
             $full   = $file->downloadUrl('inline');
-            $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer>';
-            $items .= '<img src="' . e($file->imageUrl(480, 640, 'contain')) . '" alt="' . e($title) . '" loading="lazy">';
+            if ($is_pdf) {
+                $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer="pdf" class="pdf" aria-label="' . e($title) . '">';
+                $items .= '<span class="pdf-card"><span class="pdf-label">PDF</span><span>' . I18N::translate('Open the document') . '</span></span>';
+            } else {
+                $items .= '<figure class="doc"><a href="' . e($full) . '" data-viewer>';
+                $items .= '<img src="' . e($file->imageUrl(480, 640, 'contain')) . '" alt="' . e($title) . '" loading="lazy">';
+            }
             $items .= '</a><figcaption>' . $caption . '</figcaption>' . $this->documentExtras($info['text'], $info['notes']) . '</figure>';
         }
 
@@ -703,9 +712,17 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
         return '<a class="card" href="' . e($url) . '">' . $body . '</a>';
     }
 
+    /**
+     * Plain text from webtrees HTML (names and titles come escaped), to be escaped once more with e().
+     */
+    private function plain(string $html): string
+    {
+        return html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
     private function avatar(Individual $individual): string
     {
-        $words    = preg_split('/\s+/u', trim(strip_tags($individual->fullName()))) ?: [];
+        $words    = preg_split('/\s+/u', trim($this->plain($individual->fullName()))) ?: [];
         $words    = array_values(array_filter($words, static fn (string $word): bool => preg_match('/^\p{L}/u', $word) === 1));
         $initials = '';
         if ($words !== []) {
@@ -713,6 +730,13 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             if (count($words) > 1) {
                 $initials .= mb_substr(end($words), 0, 1);
             }
+        }
+
+        // A portrait linked to the person (level 1 OBJE, as in the standard site), otherwise the initials.
+        $photo = $individual->findHighlightedMediaFile();
+        if ($photo instanceof MediaFile && $photo->media()->canShow()) {
+            return '<span class="avatar photo sex-' . e(strtolower($individual->sex())) . '" aria-hidden="true">'
+                . '<img src="' . e($photo->imageUrl(200, 200, 'crop')) . '" alt="" loading="lazy"></span>';
         }
 
         return '<span class="avatar sex-' . e(strtolower($individual->sex())) . '" aria-hidden="true">' . e(mb_strtoupper($initials)) . '</span>';
@@ -792,10 +816,10 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             . '<form method="post" action="' . e(route(Logout::class)) . '">'
             . '<input type="hidden" name="_csrf" value="' . e(Session::getCsrfToken()) . '">'
             . '<button type="submit" class="link">' . I18N::translate('Sign out') . '</button></form></footer>'
-            . '<dialog class="viewer"><div class="viewer-bar"><span>' . I18N::translate('Tap the image to zoom in or out.') . '</span>'
-            . '<span class="viewer-buttons"><button type="button" class="button toggle-text" hidden data-show="' . e(I18N::translate('Show the transcription')) . '" data-hide="' . e(I18N::translate('Hide the transcription')) . '"></button>'
+            . '<dialog class="viewer"><div class="viewer-bar"><span class="viewer-hint">' . I18N::translate('Tap the image to zoom in or out.') . '</span>'
+            . '<span class="viewer-buttons"><a class="button open-pdf" target="_blank" rel="noopener" hidden>' . I18N::translate('Open in a new tab') . '</a><button type="button" class="button toggle-text" hidden data-show="' . e(I18N::translate('Show the transcription')) . '" data-hide="' . e(I18N::translate('Hide the transcription')) . '"></button>'
             . '<button type="button" class="button close">' . I18N::translate('Close') . '</button></span></div>'
-            . '<div class="viewer-body"><div class="viewer-image"><img alt=""></div>'
+            . '<div class="viewer-body"><div class="viewer-image"><img alt=""><iframe class="viewer-pdf" title="PDF" hidden></iframe></div>'
             . '<aside class="viewer-text" hidden><h2>' . I18N::translate('Transcription') . '</h2><div></div></aside></div></dialog>'
             . '<script src="' . e($this->assetUrl('js/simple-view.js')) . '"></script>'
             . '</body></html>';
@@ -831,6 +855,8 @@ class SimpleViewModule extends AbstractModule implements ModuleCustomInterface, 
             'Spouses and children'       => 'Casamentos e filhos',
             'Children'                   => 'Filhos',
             'Documents'                  => 'Documentos',
+            'Open the document'          => 'Abrir o documento',
+            'Open in a new tab'          => 'Abrir em outra aba',
             'Tap a document to see it full size.' => 'Toque em um documento para vê-lo em tamanho grande.',
             'Father'                     => 'Pai',
             'Mother'                     => 'Mãe',

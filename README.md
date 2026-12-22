@@ -10,12 +10,15 @@ pensada para quem acha o site completo confuso, como pessoas idosas.
 
 - **Home:** one search box and a "start here" person (the user's own person, or the tree's default person).
 - **Person page:** name and dates, life events, parents, brothers and sisters, spouses and children as big cards,
-  and the person's documents (images linked to the person or to their source citations) with the citation text.
+  and the person's documents (images or PDF files linked to the person or to their source citations) with the citation text.
+  A portrait linked to the person (a level 1 `OBJE` with an image, as the standard site uses) replaces the initials.
 - **Family tree:** the person on the left and their parents, grandparents and great-grandparents to the right,
   joined by lines, with spouses and children below. Tap anyone to move them to the start of the tree;
   an arrow marks people with more ancestors. Phones show two generations, tablets three, computers four.
 - **Document viewer:** full screen, tap to zoom in and out, a big "Close" button.
   When the document has a transcription, it is shown beside the image (below it on phones).
+  A PDF opens in the browser's own reader inside the viewer, with an "Open in a new tab" button
+  for phones that cannot show it there.
 - **Transcriptions and index data:** under each document, buttons open
   - the transcription: the citation's `DATA` / `TEXT`;
   - the FamilySearch index: a citation `NOTE` whose first line is `Dados indexados do FamilySearch`

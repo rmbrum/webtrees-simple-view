@@ -239,3 +239,15 @@ footer form { margin: 0; }
 .viewer-image { flex: 1; overflow: auto; display: flex; min-height: 0; }
 .viewer-image img { margin: auto; max-width: 100%; max-height: 100%; cursor: zoom-in; background: #fff; }
 .viewer-image.zoomed img { max-width: none; max-height: none; cursor: zoom-out; }
+.viewer-image img[hidden], .viewer-pdf[hidden], .viewer-hint[hidden], .open-pdf[hidden] { display: none; }
+.viewer-pdf { flex: 1; width: 100%; border: 0; background: #fff; }
+a.open-pdf { text-decoration: none; }
+
+/* A PDF document (no picture to show): a card with a big label */
+.doc a.pdf { display: block; text-decoration: none; }
+.pdf-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; height: 16rem; box-sizing: border-box; border: 2px solid var(--line); border-radius: 0.4rem; background: #fff; color: var(--accent); font-size: 1.15rem; font-weight: 600; text-align: center; padding: 1rem; }
+.pdf-label { display: inline-block; padding: 0.3rem 0.9rem; border-radius: 6px; background: var(--accent); color: #fff; font-size: 1.6rem; letter-spacing: 0.08em; }
+
+/* A portrait instead of the initials */
+.avatar.photo { padding: 0; overflow: hidden; }
+.avatar.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }

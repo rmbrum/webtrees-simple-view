@@ -35,6 +35,9 @@
     }
     var frame = viewer.querySelector('.viewer-image');
     var image = frame.querySelector('img');
+    var pdf = frame.querySelector('iframe');
+    var hint = viewer.querySelector('.viewer-hint');
+    var openPdf = viewer.querySelector('.open-pdf');
     var panel = viewer.querySelector('.viewer-text');
     var toggle = viewer.querySelector('.toggle-text');
 
@@ -47,8 +50,20 @@
         link.addEventListener('click', function (event) {
             event.preventDefault();
             frame.classList.remove('zoomed');
-            image.src = link.href;
-            image.alt = link.querySelector('img') ? link.querySelector('img').alt : '';
+            // A PDF is shown by the browser's own reader; a phone may only offer to open it in a new tab.
+            var isPdf = link.getAttribute('data-viewer') === 'pdf';
+            image.hidden = isPdf;
+            pdf.hidden = !isPdf;
+            hint.hidden = isPdf;
+            openPdf.hidden = !isPdf;
+            if (isPdf) {
+                pdf.src = link.href + '#view=FitH&navpanes=0';
+                openPdf.href = link.href;
+                image.removeAttribute('src');
+            } else {
+                image.src = link.href;
+                image.alt = link.querySelector('img') ? link.querySelector('img').alt : '';
+            }
 
             // The transcription, if the document has one, is shown beside the image.
             var figure = link.closest('figure');
@@ -75,5 +90,5 @@
     });
 
     viewer.querySelector('.close').addEventListener('click', function () { viewer.close(); });
-    viewer.addEventListener('close', function () { image.removeAttribute('src'); });
+    viewer.addEventListener('close', function () { image.removeAttribute('src'); pdf.removeAttribute('src'); });
 }());
